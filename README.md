@@ -5,21 +5,15 @@ Your team's TAK picture inside DJI Goggles 3, while you fly.
 It is made for search and rescue teams, volunteer fire departments and anyone else who already runs TAK and
 flies FPV: the drone pilot sees where the team is without looking away from the video.
 
-[![A frame from a real flight: unit symbols and a front line drawn over the drone's video in the goggles](docs/flight.jpg)](docs/flight.mp4)
+![The overlay: team symbols on the ground where they are, heading tape, radar and chat](docs/hud_1.png)
 
-A frame from the goggles' own screen recording of a real flight on 13 December 2026
-([15-second clip](docs/flight.mp4)). The units, the front line and the radio traffic are a practice exercise
-played by `server/scenario_fob.py`; nobody was really there. Everything else on screen is as flown: the
-drone's video, DJI's own readouts, and the overlay on top.
+The overlay alone, drawn on a plain background from a recorded flight with a made-up search scene: searchers,
+a K9 team, a helicopter, a command post and a last-seen point. It draws whatever your TAK server sends.
 
-Why a military exercise on a page for search teams? The author is a Marine, and an infantry battalion in the
-defence is the busy map he knows how to lay out properly. The overlay draws whatever your TAK server sends:
-searchers, vehicles, a command post, a last-seen point. Search and rescue footage will follow.
-
-![The overlay alone: team symbols on the ground where they are, heading tape, radar and chat](docs/hud_1.png)
-
-The second picture is the overlay alone, drawn on a plain background from a recorded flight with a made-up
-search scene.
+There is also a [15-second clip](docs/flight.mp4) from the goggles' own screen recording of a real flight on
+13 December 2026. The units in it are a practice exercise played by `server/scenario_fob.py` (the author is a
+Marine, and that is the busy map he knows how to lay out); nobody was really there. Search and rescue footage
+will follow.
 
 TAK Lens has three parts:
 
