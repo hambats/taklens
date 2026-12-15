@@ -1,0 +1,7 @@
+out/
+app/assets/
+*.keystore
+flights/
+__pycache__/
+signing/
+*.pass

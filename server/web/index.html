@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TAK Lens - live map</title>
+<style>
+:root{
+  --bg:#080c11; --panel:#0d131a; --panel2:#121a23; --line:#1e2a37; --line2:#2a3a4b;
+  --text:#d6dfe9; --dim:#7f8d9c; --faint:#55626f; --accent:#4fd1c5;
+  --f:#4090ff; --h:#ff3838; --n:#30d048; --u:#ffe040; --spot:#ff9040; --alert:#ff40d0;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,"SF Mono",Menlo,monospace;
+  --sans:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --panelw:clamp(282px,21vw,372px);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.35 var(--sans);overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+#app{display:flex;height:100vh;width:100vw}
+#mapwrap{position:relative;flex:1 1 auto;min-width:0;background:var(--bg)}
+#map{position:absolute;inset:0;background-color:#0a0f15;
+  background-image:linear-gradient(rgba(79,209,197,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(79,209,197,.045) 1px,transparent 1px);
+  background-size:48px 48px}
+#map.leaflet-container{font:12px/1.3 var(--sans);background-color:#0a0f15}
+.street-dark{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.7)}
+
+/* ---- toolbar ---- */
+#toolbar{position:absolute;z-index:1000;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;pointer-events:none}
+#toolbar>*{pointer-events:auto}
+.tb{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line2);border-radius:6px;
+  background:rgba(11,16,22,.88);backdrop-filter:blur(6px);color:var(--text);cursor:pointer;white-space:nowrap;font-size:12px;font-weight:600;letter-spacing:.02em}
+.tb:hover{border-color:#3c526a;background:rgba(18,26,35,.95)}
+.tb:disabled{opacity:.45;cursor:default}
+.tb.on{border-color:var(--accent);color:#eafffb}
+.tb .led{width:8px;height:8px;border-radius:50%;background:#3a4756}
+.tb.on .led{background:var(--accent);box-shadow:0 0 7px var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:rgba(11,16,22,.88);backdrop-filter:blur(6px)}
+.seg button{height:28px;padding:0 10px;border:0;background:transparent;cursor:pointer;font-size:12px;font-weight:600;color:var(--dim)}
+.seg button.on{background:#1b2836;color:var(--text)}
+.seg .segl{display:inline-flex;align-items:center;padding:0 3px 0 10px;color:var(--dim);font-size:12px;font-weight:600}
+.tbsel{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 4px 0 11px;border:1px solid var(--line2);border-radius:6px;background:rgba(11,16,22,.88);backdrop-filter:blur(6px);font-size:12px;font-weight:600}
+.tbsel span{color:var(--dim)}
+.tbsel select{height:24px;max-width:170px;background:#16202b;border:1px solid var(--line);border-radius:4px;padding:0 4px;font-weight:600;font-size:12px}
+select option{background:#16202b;color:var(--text)}
+
+/* ---- alert banner ---- */
+#alertbar{position:absolute;z-index:1100;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:center;
+  padding:9px 14px;background:linear-gradient(#d1182a,#a80f1f);color:#fff;font-weight:700;letter-spacing:.06em;font-size:14px;
+  box-shadow:0 2px 18px rgba(255,30,50,.55);animation:alertbar 1.1s ease-in-out infinite alternate}
+#alertbar[hidden]{display:none}
+#alertbar .al{cursor:pointer;display:inline-flex;gap:8px;align-items:center;max-width:100%}
+#alertbar .al b{background:#fff;color:#b01020;border-radius:3px;padding:0 6px;font-size:12px;letter-spacing:.1em}
+#alertbar .al span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
+@keyframes alertbar{from{filter:brightness(1)}to{filter:brightness(1.35)}}
+#mapwrap.alerting #toolbar{top:50px}
+#mapwrap.alerting .leaflet-top.leaflet-left{top:84px}
+
+/* ---- map notes / toast / coords ---- */
+#mapnote{position:absolute;z-index:900;left:50%;bottom:34px;transform:translateX(-50%);padding:7px 14px;border:1px solid #5a4a1c;border-radius:6px;
+  background:rgba(30,24,8,.92);color:#ffd870;font-weight:600;font-size:12px;letter-spacing:.03em;text-align:center;max-width:80%}
+#mapnote.big{bottom:auto;top:46%;font-size:14px;padding:14px 22px;line-height:1.6}
+#mapnote[hidden],#toast[hidden]{display:none}
+#toast{position:absolute;z-index:1300;left:50%;top:64px;transform:translateX(-50%);padding:7px 14px;border-radius:6px;background:rgba(120,20,30,.95);
+  border:1px solid #c53a4a;color:#fff;font-weight:600;font-size:12px;max-width:70%}
+#coords:empty{display:none}
+#coords{position:absolute;z-index:800;left:10px;bottom:34px;font:11px var(--mono);color:#b9c6d3;background:rgba(8,12,17,.72);padding:2px 7px;border-radius:4px;pointer-events:none}
+
+/* ---- context menu ---- */
+#ctx{position:absolute;z-index:1200;min-width:196px;background:#101821;border:1px solid var(--line2);border-radius:8px;box-shadow:0 10px 34px rgba(0,0,0,.6);padding:5px;font-size:12.5px}
+#ctx[hidden]{display:none}
+#ctx .hd{padding:5px 8px 6px;color:var(--dim);font:11px var(--mono);border-bottom:1px solid var(--line);margin-bottom:4px}
+#ctx .it{display:flex;align-items:center;gap:9px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;cursor:pointer;text-align:left;font-weight:600}
+#ctx .it:hover,#ctx .it:focus-visible{background:#1b2836;outline:0}
+#ctx .it svg{flex:none}
+#ctx form{padding:4px 6px 6px;display:flex;flex-direction:column;gap:7px}
+#ctx form .ttl{display:flex;align-items:center;gap:8px;font-weight:700}
+#ctx input[type=text]{height:28px;background:#0a1017;border:1px solid var(--line2);border-radius:5px;padding:0 8px;outline:0;width:210px}
+#ctx input[type=text]:focus{border-color:var(--accent)}
+#ctx .row{display:flex;gap:6px;justify-content:flex-end}
+#ctx .err{color:#ff8d8d;font-size:11.5px}
+.btn{height:26px;padding:0 12px;border:1px solid var(--line2);border-radius:5px;background:#16202b;cursor:pointer;font-weight:600;font-size:12px}
+.btn:hover{border-color:#3c526a}
+.btn.pri{background:#14695f;border-color:#1f8f82;color:#fff}
+.btn.pri:hover{background:#177a6e}
+.btn.danger{border-color:#7a2a33;color:#ff9aa4}
+
+/* ---- markers ---- */
+.tk{width:0!important;height:0!important}
+.unit{position:absolute;left:0;top:0;width:0;height:0}
+.unit .sym{position:absolute;left:-36px;top:-36px;overflow:visible;pointer-events:none}
+.unit .hit{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;cursor:pointer}
+.unit.k-spot .hit{top:-30px;height:32px}
+.unit .lbl{position:absolute;left:0;top:18px;transform:translateX(-50%);white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis;
+  font:600 11px/1.25 var(--sans);letter-spacing:.03em;color:#fff;background:rgba(6,10,14,.62);padding:0 5px 1px;border-radius:3px;
+  text-shadow:0 1px 2px #000;pointer-events:none}
+.unit.k-spot .lbl{top:4px}
+.unit.k-alert .lbl{top:17px;background:rgba(150,10,110,.85)}
+.unit.stale{opacity:.5;filter:grayscale(.9)}
+.unit.sel .lbl{outline:1px solid var(--accent)}
+.unit.nolbl .lbl{display:none}                       /* label would land on another label or symbol */
+.unit.nolbl:hover .lbl,.unit.sel .lbl{display:block}
+svg .halo{fill:none;stroke:#04070a;stroke-opacity:.78;stroke-width:5.2;stroke-linejoin:round;stroke-linecap:round}
+svg .pulse{fill:none;stroke:var(--alert);stroke-width:3;transform-box:fill-box;transform-origin:center;animation:pulse 1.5s ease-out infinite}
+svg .pulse.p2{animation-delay:.75s}
+@keyframes pulse{0%{transform:scale(.55);opacity:1}100%{transform:scale(2.9);opacity:0}}
+
+/* ---- leaflet dark trim ---- */
+.leaflet-top.leaflet-left{top:44px}
+.leaflet-bar{border:1px solid var(--line2)!important;border-radius:6px!important;overflow:hidden;box-shadow:none!important}
+.leaflet-bar a{background:rgba(11,16,22,.9)!important;color:var(--text)!important;border-bottom-color:var(--line)!important}
+.leaflet-bar a:hover{background:#1b2836!important}
+.leaflet-control-attribution{background:rgba(8,12,17,.7)!important;color:#7f8d9c!important;font-size:10px!important}
+.leaflet-control-attribution a{color:#9fb3c8!important}
+.leaflet-control-scale-line{background:rgba(8,12,17,.7)!important;border-color:#8fa1b3!important;color:#c5d1dc!important;text-shadow:none!important}
+#map .leaflet-popup-content-wrapper{background:#101821;color:var(--text);border:1px solid var(--line2);border-radius:8px;box-shadow:0 10px 34px rgba(0,0,0,.6)}
+#map .leaflet-popup-tip{background:#101821;border:1px solid var(--line2);box-shadow:none}
+#map .leaflet-popup-content{margin:10px 12px;min-width:210px;font-size:12px;line-height:1.35}
+#map a.leaflet-popup-close-button{color:var(--dim)}
+.pop h3{margin:0 16px 6px 0;font-size:14px;display:flex;align-items:center;gap:8px;word-break:break-word}
+.pop table{border-collapse:collapse;width:100%;font-size:12px}
+.pop td{padding:1.5px 0;vertical-align:top}
+.pop td:first-child{color:var(--dim);padding-right:10px;white-space:nowrap}
+.pop td:last-child{font-family:var(--mono);font-size:11.5px;word-break:break-word}
+.pop .row{display:flex;gap:6px;margin-top:9px}
+
+/* ---- side panel ---- */
+#panel{flex:0 0 var(--panelw);width:var(--panelw);display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+#panel header{padding:11px 13px 10px;border-bottom:1px solid var(--line);background:linear-gradient(#111a23,#0d131a)}
+.brand{display:flex;align-items:center;gap:9px}
+.brand h1{margin:0;font-size:15px;letter-spacing:.2em;font-weight:700}
+.brand h1 i{font-style:normal;color:var(--accent)}
+.brand .sp{flex:1}
+#status{display:inline-flex;align-items:center;gap:6px;font:600 10.5px var(--mono);letter-spacing:.09em;color:var(--dim);text-transform:uppercase}
+#status .dot{width:9px;height:9px;border-radius:50%;background:#e0a030;box-shadow:0 0 8px #e0a030;animation:blink 1s steps(2) infinite}
+#status.live{color:#8ff0c0}
+#status.live .dot{background:#2fe08a;box-shadow:0 0 8px #2fe08a;animation:none}
+@keyframes blink{50%{opacity:.25}}
+#stats{margin-top:6px;font:11px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stats b{color:var(--text);font-weight:600}
+section{display:flex;flex-direction:column;min-height:0;border-bottom:1px solid var(--line)}
+section>h2{flex:none;margin:0;padding:6px 13px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);background:var(--panel2);
+  display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;font-weight:700}
+section>h2 .n{font-family:var(--mono);color:var(--accent);letter-spacing:0}
+section>h2::after{content:"";margin-left:auto;border:4px solid transparent;border-top-color:var(--faint);transform:translateY(2px)}
+section.shut>h2::after{transform:rotate(-90deg) translateX(-1px)}
+section.shut>.body,section.shut>form{display:none}
+section .body{flex:1 1 auto;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#2a3a4b transparent}
+#sec-clients{flex:0 0 auto}
+#sec-clients .body{max-height:132px}
+#sec-contacts{flex:1.35 1 0}
+#sec-chat{flex:1 1 0}
+#sec-log{flex:.8 1 0;border-bottom:0}
+section.shut{flex:0 0 auto!important}
+.empty{padding:9px 13px;color:var(--faint);font-size:12px}
+.empty code{font-family:var(--mono);color:var(--dim)}
+
+.cl{padding:5px 13px;border-bottom:1px solid #141d27;display:grid;grid-template-columns:1fr auto;gap:0 8px}
+.cl .cs{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl .cs.anon{color:var(--dim);font-weight:400;font-style:italic}
+.cl .age,.cl .io,.cl .addr{font:11px var(--mono);color:var(--dim)}
+.cl .age{text-align:right;color:var(--text)}
+.cl .io{text-align:right}
+
+.ct{display:grid;grid-template-columns:28px 1fr auto 22px;align-items:center;gap:0 7px;padding:4px 8px 4px 11px;border-bottom:1px solid #141d27;cursor:pointer}
+.ct:hover{background:#121b25}
+.ct.sel{background:#14212d;box-shadow:inset 2px 0 0 var(--accent)}
+.ct .nm{min-width:0}
+.ct .cs{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct .ty{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct.off{opacity:.6}
+.ct.off .ty::after{content:"  \00b7  hidden on the map";color:var(--faint)}
+.filt{flex:none;display:flex;padding:6px 9px;border-bottom:1px solid var(--line);background:var(--panel)}
+.filt input{flex:1 1 auto;height:26px;min-width:0;background:#0a1017;border:1px solid var(--line2);border-radius:5px;padding:0 8px;outline:0}
+.filt input:focus{border-color:var(--accent)}
+section.shut>.filt{display:none}
+.grp{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:7px;padding:5px 11px 4px;background:#0f1822;border-bottom:1px solid var(--line);
+  font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#aebccb;cursor:pointer;user-select:none}
+.grp::before,.sub::before{content:"";border:4px solid transparent;border-top-color:var(--faint);transform:translateY(2px)}
+.grp.shut::before,.sub.shut::before{transform:rotate(-90deg) translateX(-1px)}
+.grp .n,.sub .n{font-family:var(--mono);color:var(--accent);letter-spacing:0}
+.grp.g-alert{color:var(--alert)}
+.grp.g-hostile{color:#ff8080}
+.grp.g-friendly{color:#8cc0ff}
+.sub{display:flex;align-items:center;gap:6px;padding:3px 11px 3px 22px;border-bottom:1px solid #141d27;font-size:11px;font-weight:600;color:var(--dim);cursor:pointer;user-select:none}
+.ct .age{font:11px var(--mono);color:var(--text);text-align:right}
+.ct.stale{opacity:.5}
+.ct.stale .age{color:#e0a030}
+.ct.alert .cs{color:var(--alert)}
+.ct .x{width:22px;height:22px;border:0;border-radius:4px;background:transparent;color:var(--faint);cursor:pointer;font-size:15px;line-height:1;padding:0}
+.ct .x:hover{background:#2a1a20;color:#ff8d8d}
+.ct .x.arm{background:#8a1f2c;color:#fff;font-size:10px;font-weight:700;width:30px;margin-left:-8px}
+
+#chatlog{padding:5px 0}
+.msg{padding:2px 13px;word-break:break-word;font-size:12.5px}
+.msg .t{font:10.5px var(--mono);color:var(--faint);margin-right:6px}
+.msg .who{font-weight:700;color:#8cc0ff;margin-right:6px}
+.msg.srv .who{color:var(--accent)}
+.msg.sim .who{color:#9aa9b8}
+#chatform{flex:none;display:flex;gap:5px;padding:7px 9px;border-top:1px solid var(--line);background:var(--panel2)}
+#chatform input{height:28px;min-width:0;background:#0a1017;border:1px solid var(--line2);border-radius:5px;padding:0 8px;outline:0}
+#chatform input:focus{border-color:var(--accent)}
+#chatcs{flex:0 0 86px;font:11px var(--mono);color:var(--accent)!important}
+#chattext{flex:1 1 auto}
+#chatform .btn{height:28px}
+#log{font:11px/1.45 var(--mono);padding:4px 0}
+#log div{padding:0 13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#a9b6c3}
+#log div .t{color:var(--faint);margin-right:7px}
+#log div.al{color:#ff8fe0}
+#log div.cn{color:#9fe3b9}
+#log div.bad{color:#f0b060}
+@media (max-width:1400px){.tb,.seg button,.tbsel{font-size:11.5px}.tb{padding:0 9px}.tbsel select{max-width:130px}}
+@media (max-width:820px){#app{flex-direction:column}#panel{flex:0 0 46vh;width:100%;border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="mapwrap">
+    <div id="map"></div>
+    <div id="alertbar" hidden></div>
+    <div id="toolbar">
+      <div class="seg" id="layerseg" title="Base map">
+        <button type="button" data-layer="sat" class="on">Imagery</button><button type="button" data-layer="street">Street</button>
+      </div>
+      <button type="button" class="tb" id="btn-sim" title="Start / stop the six simulated units"><span class="led"></span>Sim</button>
+      <button type="button" class="tb" id="btn-simhere" title="Restart the simulation around the centre of the map">Centre sim here</button>
+      <label class="tbsel" title="Keep the map centred on a contact"><span>Follow</span>
+        <select id="follow"><option value="auto">Auto (first UAV)</option><option value="none">None</option></select></label>
+      <div class="seg" id="detailseg"><span class="segl">Detail</span><button type="button" data-detail="auto">Auto</button><button type="button" data-detail="all">All</button><button type="button" data-detail="plt">Plt+</button><button type="button" data-detail="co">Co+</button></div>
+      <button type="button" class="tb" id="btn-fit" title="Zoom to show every contact">Fit all</button>
+      <button type="button" class="tb on" id="btn-trails" title="Show / hide breadcrumb trails"><span class="led"></span>Trails</button>
+    </div>
+    <div id="toast" hidden></div>
+    <div id="coords"></div>
+    <div id="mapnote" hidden></div>
+    <div id="ctx" hidden></div>
+  </div>
+  <aside id="panel">
+    <header>
+      <div class="brand"><h1>TAK <i>LENS</i></h1><span class="sp"></span>
+        <span id="status"><span class="dot"></span><span id="statustext">connecting</span></span></div>
+      <div id="stats">waiting for the server</div>
+    </header>
+    <section id="sec-clients"><h2>Clients <span class="n" id="n-clients">0</span></h2><div class="body" id="clients"></div></section>
+    <section id="sec-contacts"><h2>Contacts <span class="n" id="n-contacts">0</span></h2>
+      <div class="filt"><input id="cfilter" type="search" placeholder="Filter: name, type, &quot;platoon&quot;, &quot;mortar&quot;..." spellcheck="false" autocomplete="off"></div>
+      <div class="body" id="contacts"></div></section>
+    <section id="sec-chat"><h2>Chat <span class="n" id="n-chat">0</span></h2><div class="body" id="chatlog"></div>
+      <form id="chatform" autocomplete="off">
+        <input id="chatcs" type="text" maxlength="32" value="TAK-SERVER" title="Callsign to send as" spellcheck="false">
+        <input id="chattext" type="text" maxlength="500" placeholder="Message to All Chat Rooms">
+        <button class="btn pri" type="submit">Send</button>
+      </form></section>
+    <section id="sec-log"><h2>Event log</h2><div class="body" id="log"></div></section>
+  </aside>
+</div>
+<script>
+(() => {
+'use strict';
+// ------------------------------------------------------------------ small DOM helpers
+// Everything that comes from the network goes into the page as text nodes / attributes
+// through these two functions; innerHTML is never used.
+const $ = id => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in (props || {})) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids) if (kid != null) e.append(kid);
+  return e;
+}
+function s(tag, attrs, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in (attrs || {})) if (attrs[k] != null) e.setAttribute(k, attrs[k]);
+  for (const kid of kids) if (kid != null) e.append(kid);
+  return e;
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pad2 = n => String(n).padStart(2, '0');
+function hms(t) { const d = new Date(t * 1000); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+function fmtAge(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm' + pad2(sec % 60);
+  return Math.floor(sec / 3600) + 'h' + pad2(Math.floor(sec % 3600 / 60));
+}
+function store(k, v) { try { if (v === undefined) return localStorage.getItem('taklens.' + k); localStorage.setItem('taklens.' + k, v); } catch (e) { return null; } }
+
+// ------------------------------------------------------------------ state
+const COLORS = {f: '#4090ff', h: '#ff3838', n: '#30d048', u: '#ffe040', spot: '#ff9040', alert: '#ff40d0', other: '#b8c4d0'};
+const S = {
+  items: new Map(),        // uid -> entry
+  clients: [], chatCount: 0, sim: false, center: null, server: null,
+  offset: 0,               // server clock - browser clock, seconds
+  follow: 'auto', autoUid: null, flownReal: false, sel: null,
+  trails: store('trails') !== '0', live: false, gotSnapshot: false,
+  detail: ['auto', 'all', 'plt', 'co'].includes(store('detail')) ? store('detail') : 'auto',
+  minRank: 0, rankHidden: 0,  // units below this echelon rank are off the map, and how many that is
+  filter: '', shut: new Set((store('cgroups') || '').split('|').filter(Boolean)),   // collapsed contact groups
+};
+const now = () => Date.now() / 1000 + S.offset;
+let map = null, trailLayer = null, trailRenderer = null, layers = null;
+const animating = new Set();
+let rafOn = false;
+
+// ------------------------------------------------------------------ symbology
+function classify(d) {
+  const t = d.type || '', p = t.split('-');
+  const c = {kind: 'other', affil: 'o', air: false, helo: false, uav: false, color: COLORS.other};
+  if (t.startsWith('b-a-')) { c.kind = 'alert'; c.color = COLORS.alert; }
+  else if (t.startsWith('b-m-p')) { c.kind = 'spot'; c.color = COLORS.spot; }
+  else if (p[0] === 'a') {
+    const a = (p[1] || 'u').toLowerCase();
+    c.kind = 'unit';
+    c.affil = (a === 'f' || a === 'a') ? 'f' : (a === 'h' || a === 's' || a === 'j' || a === 'k') ? 'h' : a === 'n' ? 'n' : 'u';
+    c.air = p[2] === 'A';
+    c.uav = /-Q$/.test(t) || t.includes('M-H-Q') || t.includes('-M-F-Q');
+    c.helo = c.air && p[4] === 'H';
+    c.color = COLORS[c.affil];
+    // what the unit is (the icon inside the frame), from the type's function letters
+    const fn = p.slice(3).join('-');
+    c.fn = c.air ? '' : /^U-C-F-M/.test(fn) ? 'mortar' : /^U-C-F/.test(fn) ? 'arty' : /^U-C-R/.test(fn) ? 'recon'
+      : /^U-S-M/.test(fn) ? 'med' : /^U-C-A/.test(fn) ? 'armor' : /^U-C-I/.test(fn) ? 'inf' : /^E-V/.test(fn) ? 'veh' : '';
+    c.ech = c.air ? '' : (d.echelon || '');
+    c.hq = !c.air && !!d.hq;
+    c.dom = p[2] || '';
+  }
+  c.rank = c.ech ? ECH.indexOf(c.ech) + 1 : 0;           // 1 = team ... 6 = battalion ... 14
+  c.hostile = c.kind === 'unit' && c.affil === 'h';
+  c.key = [c.kind, c.affil, +c.air, +c.helo, +c.uav, c.fn || '', c.ech || '', +!!c.hq].join('');
+  return c;
+}
+const FRAMES = {
+  gnd: {f: 'M-11,-10 H11 A4,4 0 0 1 15,-6 V6 A4,4 0 0 1 11,10 H-11 A4,4 0 0 1 -15,6 V-6 A4,4 0 0 1 -11,-10 Z',
+        h: 'M0,-15 L15,0 L0,15 L-15,0 Z',
+        n: 'M-12,-12 H12 V12 H-12 Z',
+        u: 'M-7,-7 A7,7 0 0 1 7,-7 A7,7 0 0 1 7,7 A7,7 0 0 1 -7,7 A7,7 0 0 1 -7,-7 Z'},
+  air: {f: 'M-13,12 V-2 A13,13 0 0 1 13,-2 V12',          // open-bottom frames = airborne
+        h: 'M-14,12 V-3 L0,-16 L14,-3 V12',
+        n: 'M-12,12 V-12 H12 V12',
+        u: 'M-7,12 V7 A7,7 0 0 1 -7,-7 A7,7 0 0 1 7,-7 A7,7 0 0 1 7,7 V12'},
+};
+// Returns {nodes, rot}: SVG nodes centred on 0,0 and the group that turns with the course.
+function drawSym(c, live) {
+  const col = c.color, nodes = [];
+  let rot = null;
+  if (c.kind === 'unit' && c.uav) {                    // quadcopter seen from above, nose up
+    const arms = 'M-9,-9 L9,9 M9,-9 L-9,9', R = [[-9, -9], [9, -9], [9, 9], [-9, 9]];
+    rot = s('g', null,
+      s('path', {d: arms, class: 'halo'}),
+      ...R.map(([x, y]) => s('circle', {cx: x, cy: y, r: 5.4, class: 'halo', 'stroke-width': 4.4})),
+      s('path', {d: arms, stroke: col, 'stroke-width': 2.6, fill: 'none', 'stroke-linecap': 'round'}),
+      ...R.map(([x, y]) => s('circle', {cx: x, cy: y, r: 5.4, fill: col, 'fill-opacity': .38, stroke: col, 'stroke-width': 1.9})),
+      s('rect', {x: -4, y: -5.5, width: 8, height: 11, rx: 3, fill: col, stroke: '#04070a', 'stroke-width': 1}),
+      s('path', {d: 'M0,-16 L-4.2,-8.5 L4.2,-8.5 Z', fill: '#fff', stroke: '#04070a', 'stroke-width': 1, 'stroke-linejoin': 'round'}));
+    nodes.push(rot);
+  } else if (c.kind === 'unit') {
+    const d = FRAMES[c.air ? 'air' : 'gnd'][c.affil];
+    nodes.push(s('path', {d, class: 'halo'}),
+      s('path', {d, fill: col, 'fill-opacity': .3, stroke: col, 'stroke-width': 2.3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+    if (!c.air) nodes.push(...unitDetail(c));
+    if (c.air) nodes.push(s('path', {
+      d: c.helo ? 'M-7,-3 L7,5 V-3 L-7,5 Z M0,-7 V1' : 'M-8,2 L0,-1 L8,2 M0,-6 V8 M-3,8 H3',   // rotor bow-tie / wings
+      fill: c.helo ? col : 'none', 'fill-opacity': .55, stroke: '#fff', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+  } else if (c.kind === 'spot') {                      // pin, tip on the point
+    const d = 'M0,0 C-3,-8 -9.5,-11 -9.5,-17.5 A9.5,9.5 0 1 1 9.5,-17.5 C9.5,-11 3,-8 0,0 Z';
+    nodes.push(s('path', {d, class: 'halo', 'stroke-width': 4}),
+      s('path', {d, fill: col, stroke: '#fff', 'stroke-width': 1.2, 'stroke-linejoin': 'round'}),
+      s('circle', {cx: 0, cy: -17.5, r: 3.4, fill: '#04070a', 'fill-opacity': .8}));
+  } else if (c.kind === 'alert') {
+    if (live) nodes.push(s('circle', {r: 11, class: 'pulse'}), s('circle', {r: 11, class: 'pulse p2'}));
+    nodes.push(s('circle', {r: 10, class: 'halo', 'stroke-width': 4}),
+      s('circle', {r: 10, fill: col, 'fill-opacity': .9, stroke: '#fff', 'stroke-width': 1.6}),
+      s('path', {d: 'M0,-5.5 V1.2 M0,5 V5.2', stroke: '#fff', 'stroke-width': 2.6, 'stroke-linecap': 'round', fill: 'none'}));
+  } else {
+    nodes.push(s('circle', {r: 6, class: 'halo', 'stroke-width': 4}),
+      s('circle', {r: 6, fill: col, 'fill-opacity': .35, stroke: col, 'stroke-width': 2}));
+  }
+  return {nodes, rot};
+}
+// MIL-STD-2525 style detail for a ground unit: the function icon inside the frame, the echelon mark above
+// it (team to battalion and up) and the headquarters staff.
+const FRAME_BOX = {f: [15, 10], h: [8.5, 8.5], n: [12, 12], u: [10, 10]};   // half width, half height usable inside
+const FRAME_TOP = {f: -10, h: -15, n: -12, u: -14};
+function unitDetail(c) {
+  const out = [], [w, hh] = FRAME_BOX[c.affil] || [10, 10], ink = '#fff';
+  const line = (d, extra) => s('path', Object.assign({d, fill: 'none', stroke: ink, 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}, extra || {}));
+  if (c.fn === 'inf') out.push(line(`M${-w},${-hh} L${w},${hh} M${-w},${hh} L${w},${-hh}`));
+  else if (c.fn === 'recon') out.push(line(`M${-w},${hh} L${w},${-hh}`));
+  else if (c.fn === 'med') out.push(line(`M0,${-hh} V${hh} M${-w},0 H${w}`));
+  else if (c.fn === 'armor') out.push(line('M-5,-4 H5 A4,4 0 0 1 5,4 H-5 A4,4 0 0 1 -5,-4 Z'));
+  else if (c.fn === 'arty') out.push(s('circle', {r: 3.4, fill: ink}));
+  else if (c.fn === 'mortar') out.push(line('M0,6 V-6 M-3.2,-2.6 L0,-6.4 L3.2,-2.6'), s('circle', {cx: 0, cy: 6, r: 2.4, fill: 'none', stroke: ink, 'stroke-width': 1.4}));
+  else if (c.fn === 'veh') out.push(line('M-7,3 H7 M-5,3 V-2 H3 L6,3'), s('circle', {cx: -4, cy: 5, r: 1.8, fill: ink}), s('circle', {cx: 4, cy: 5, r: 1.8, fill: ink}));
+  const top = (FRAME_TOP[c.affil] || -12) - 3, e = c.ech;
+  const mark = (d, fill) => [s('path', {d, class: 'halo', 'stroke-width': 4.2}), s('path', {d, fill: fill ? c.color : 'none', stroke: c.color, 'stroke-width': 2, 'stroke-linecap': 'round'})];
+  const dots = n => { let d = ''; for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 6.4; d += `M${x - 2.1},${top - 2.4} a2.1,2.1 0 1 0 4.2,0 a2.1,2.1 0 1 0 -4.2,0 `; } return mark(d, true); };
+  const bars = n => { let d = ''; for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 4.6; d += `M${x},${top + .4} V${top - 6.6} `; } return mark(d, false); };
+  if (e === 'A') out.push(...mark(`M-3.4,${top - 3} a3.4,3.4 0 1 0 6.8,0 a3.4,3.4 0 1 0 -6.8,0 M-4.4,${top + 1.4} L4.4,${top - 7.4}`, false));   // team: Ø
+  else if (e === 'B') out.push(...dots(1));
+  else if (e === 'C') out.push(...dots(2));
+  else if (e === 'D') out.push(...dots(3));
+  else if (e === 'E') out.push(...bars(1));
+  else if (e === 'F') out.push(...bars(2));
+  else if (e === 'G') out.push(...bars(3));
+  else if (e === 'H') out.push(...mark(`M-3.6,${top + .2} L3.6,${top - 7} M-3.6,${top - 7} L3.6,${top + .2}`, false));
+  if (c.hq) { const x = c.affil === 'h' ? -15 : -(FRAME_BOX[c.affil] || [12])[0], y0 = c.affil === 'h' ? 0 : (c.affil === 'f' ? 10 : 12);
+    out.push(s('path', {d: `M${x},${y0} V${y0 + 14}`, class: 'halo', 'stroke-width': 4.4}), s('path', {d: `M${x},${y0} V${y0 + 14}`, stroke: c.color, 'stroke-width': 2.2, 'stroke-linecap': 'round'})); }
+  return out;
+}
+// ---- what a contact is, in words: "friendly infantry platoon, headquarters"
+const ECH = 'ABCDEFGHIJKLMN';
+const ECH_NAME = ['', 'team', 'squad', 'section', 'platoon', 'company', 'battalion', 'regiment', 'brigade', 'division', 'corps', 'army', 'army group', 'region', 'command'];
+const ECH_HEAD = ['', 'Teams', 'Squads', 'Sections', 'Platoons', 'Companies', 'Battalions', 'Regiments', 'Brigades', 'Divisions', 'Corps', 'Armies', 'Army groups', 'Regions', 'Commands'];
+const ECH_SHORT = ['All', 'Tm+', 'Sqd+', 'Sect+', 'Plt+', 'Co+', 'Bn+', 'Regt+', 'Bde+', 'Div+', 'Corps+', 'Army+', 'AG+', 'Rgn+', 'Cmd+'];
+const FN_WORD = {inf: 'infantry', mortar: 'mortar', arty: 'artillery', recon: 'reconnaissance', med: 'medical', armor: 'armour', veh: 'vehicle'};
+const AFF_WORD = {f: 'friendly', h: 'hostile', n: 'neutral', u: 'unknown'};
+function describe(d, c, noAffil) {
+  if (c.kind === 'alert') return 'emergency alert' + (d.emergency && d.emergency.type ? ' (' + d.emergency.type + ')' : '');
+  if (c.kind === 'spot') return 'spot marker';
+  if (c.kind !== 'unit') return d.points && d.points.length >= 2 ? 'drawn line (' + d.points.length + ' points)' : 'other (' + d.type + ')';
+  const w = noAffil ? [] : [AFF_WORD[c.affil]];
+  if (c.air) w.push(c.uav ? 'drone (UAV)' : c.helo ? 'helicopter' : 'aircraft');
+  else if (c.dom === 'S' || c.dom === 'U') w.push(c.dom === 'S' ? 'surface vessel' : 'subsurface contact');
+  else {
+    if (c.fn) w.push(FN_WORD[c.fn]);
+    if (c.rank) w.push(ECH_NAME[c.rank]);
+    else if (!c.fn) w.push('ground unit');
+    else if (c.fn !== 'veh') w.push('unit');
+  }
+  return w.join(' ') + (c.hq ? ', headquarters' : '');
+}
+function miniSym(c, size) {
+  const vb = c.kind === 'spot' ? '-14 -29.5 28 32' : '-18 -18 36 36';
+  return s('svg', {viewBox: vb, width: size, height: size, 'aria-hidden': 'true'}, ...drawSym(c, false).nodes);
+}
+
+// ------------------------------------------------------------------ map
+function initMap() {
+  if (map || typeof L === 'undefined') return;
+  const c0 = S.center || [35.7796, -78.6382];
+  map = L.map('map', {zoomControl: true, worldCopyJump: true, maxZoom: 20, minZoom: 2}).setView(c0, 15);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+  L.control.scale({position: 'bottomleft', maxWidth: 140}).addTo(map);
+  // Satellite default: USGS The National Map imagery (public domain, US only, to about zoom 16). Override with
+  // ?tiles=<url template>&tilesmax=<n> in the page URL to use another source (e.g. your own Esri key service).
+  const qp = new URLSearchParams(location.search);
+  const satUrl = qp.get('tiles') || 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
+  const satMax = parseInt(qp.get('tilesmax') || (qp.get('tiles') ? '20' : '16'), 10);
+  const satAttr = qp.get('tiles') ? 'Imagery from a user-supplied source'
+    : 'Imagery courtesy of the <a href="https://www.usgs.gov/">USGS</a> The National Map';
+  layers = {
+    sat: L.tileLayer(satUrl, {maxZoom: 20, maxNativeZoom: satMax, attribution: satAttr}),
+    street: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {maxZoom: 20, maxNativeZoom: 19, className: 'street-dark',
+       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}),
+  };
+  let badTiles = 0;
+  for (const k in layers) {
+    layers[k].on('tileload', () => { badTiles = 0; mapNote(null); });
+    layers[k].on('tileerror', () => { if (++badTiles >= 3) mapNote('map tiles unavailable (offline)'); });
+  }
+  setLayer(store('layer') === 'street' ? 'street' : 'sat');
+  trailRenderer = L.canvas({padding: 0.3});
+  trailLayer = L.layerGroup();
+  if (S.trails) trailLayer.addTo(map);
+  map.on('dragstart', () => { if (followUid()) setFollow('none'); hideCtx(); });
+  map.on('zoomstart click', hideCtx);
+  map.on('zoomend', scheduleDetail);
+  map.on('moveend resize', layoutLabels);
+  map.on('click', () => { if (S.sel) select(null); });
+  map.on('contextmenu', e => { if (e.originalEvent) e.originalEvent.preventDefault(); showCtx(e.containerPoint, e.latlng); });
+  map.on('mousemove', e => { $('coords').textContent = e.latlng.lat.toFixed(5) + ', ' + e.latlng.lng.toFixed(5) + '   z' + map.getZoom(); });
+  map.on('popupclose', e => { const E = e.popup && e.popup._tkEntry; if (E) E.popRefresh = null; });
+  for (const id of ['btn-simhere', 'btn-fit']) $(id).disabled = false;
+  for (const E of S.items.values()) placeEntry(E, true);
+  if (navigator.onLine === false) mapNote('map tiles unavailable (offline)');
+  refreshAlerts();
+  pickAutoFollow();
+  maybeFlyToReal();
+  scheduleDetail();
+}
+function setLayer(name) {
+  if (!map) return;
+  for (const k in layers) if (k !== name && map.hasLayer(layers[k])) map.removeLayer(layers[k]);
+  layers[name].addTo(map);
+  store('layer', name);
+  for (const b of $('layerseg').children) b.classList.toggle('on', b.dataset.layer === name);
+}
+function mapNote(text, big) {
+  const n = $('mapnote');
+  n.hidden = !text;
+  n.textContent = text || '';
+  n.classList.toggle('big', !!big);
+}
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+function loadLeaflet() {
+  // Loaded dynamically so that a dead network cannot hold up the panels.
+  const base = 'https://unpkg.com/leaflet@1.9.4/dist/';
+  document.head.append(h('link', {rel: 'stylesheet', href: base + 'leaflet.css', crossorigin: '',
+    integrity: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='}));
+  const offline = () => { if (!map) mapNote('Map library could not be loaded: map tiles unavailable (offline). Contacts, chat and the event log still work.', true); };
+  if (new URLSearchParams(location.search).has('nomap')) { offline(); return; }   // /?nomap = try the offline look
+  const timer = setTimeout(offline, 8000);
+  const sc = h('script', {src: base + 'leaflet.js', crossorigin: '', integrity: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='});
+  sc.onload = () => { clearTimeout(timer); mapNote(null); try { initMap(); } catch (e) { console.error(e); offline(); } };
+  sc.onerror = () => { clearTimeout(timer); offline(); };
+  document.head.append(sc);
+}
+
+// ------------------------------------------------------------------ contacts on the map
+function hasPos(d) { return typeof d.lat === 'number' && typeof d.lon === 'number'; }
+function displayName(d) {
+  if (d.kind === 'alert' && d.emergency && d.emergency.callsign) return d.emergency.callsign + ' ALERT';
+  return d.callsign || d.uid;
+}
+function buildMarkerEl(E) {
+  const c = E.c, sym = drawSym(c, true);
+  E.rot = sym.rot;
+  E.crs = s('g', {style: 'display:none'},
+    s('path', {d: 'M0,-19 V-30 M-4.6,-28 L0,-35.5 L4.6,-28', class: 'halo', 'stroke-width': 4.6}),
+    s('path', {d: 'M0,-19 V-30', stroke: c.color, 'stroke-width': 2.2, 'stroke-linecap': 'round'}),
+    s('path', {d: 'M-4.6,-28 L0,-35.5 L4.6,-28 Z', fill: c.color}));
+  E.lbl = h('div', {class: 'lbl'});
+  E.el = h('div', {class: 'unit k-' + c.kind},
+    s('svg', {class: 'sym', viewBox: '-36 -36 72 72', width: 72, height: 72}, E.crs, ...sym.nodes),
+    h('div', {class: 'hit'}), E.lbl);
+  return E.el;
+}
+function makeIcon(E) {
+  E.key = E.c.key;
+  return L.divIcon({className: 'tk', html: buildMarkerEl(E), iconSize: [0, 0]});
+}
+// a drawn line's kind, from its name: front line, perimeter / battle position, wire / obstacle, a gun's fire line
+function lineKind(name) {
+  const n = name || '';
+  return /FLOT|FRONT|FEBA/i.test(n) ? 'f' : /FPL|PDF/i.test(n) ? 'r' : /WIRE|OBST/i.test(n) ? 'w' : /PERIM|BERM|TRENCH|\bBP\b/i.test(n) ? 'p' : 'o';
+}
+const LINE_STYLE = {
+  f: {col: '#ff5a4c', w: 3.2, dash: '2 9'},  p: {col: '#6ec6ff', w: 3, dash: null},
+  w: {col: '#7bfc6a', w: 3.4, dash: '1 7'},  r: {col: '#ff9a3c', w: 2, dash: '12 7'},  o: {col: '#ffd24a', w: 3.2, dash: '2 9'},
+};
+function placeShape(E) {
+  const pts = E.d.points;
+  if (!map || !L.polyline) return;
+  if (!pts || pts.length < 2) { if (E.shape) { map.removeLayer(E.shape); map.removeLayer(E.shapeHalo); E.shape = E.shapeHalo = null; } return; }
+  const st = LINE_STYLE[lineKind(E.d.callsign)];
+  if (!E.shape) {
+    E.shapeHalo = L.polyline(pts, {color: '#04070a', weight: st.w + 3.8, opacity: .7, interactive: false}).addTo(map);
+    E.shape = L.polyline(pts, {color: st.col, weight: st.w, opacity: .95, dashArray: st.dash, lineCap: 'round', interactive: false}).addTo(map);
+  } else { E.shape.setLatLngs(pts); E.shapeHalo.setLatLngs(pts); }
+}
+function placeEntry(E, snap) {
+  const d = E.d;
+  placeShape(E);
+  if (!map || !hasPos(d)) return;
+  const to = [d.lat, d.lon], t = performance.now();
+  if (!E.marker) {
+    E.pos = to;
+    E.marker = L.marker(to, {icon: makeIcon(E), keyboard: false,
+      zIndexOffset: E.c.kind === 'alert' ? 3000 : E.c.uav ? 2000 : E.c.kind === 'unit' ? 1000 + 40 * E.c.rank : 0});
+    E.hidden = !isShown(E);
+    if (!E.hidden) E.marker.addTo(map);
+    E.marker.on('click', () => select(E.uid, false));
+    const pop = L.popup({autoPan: false, offset: [0, E.c.kind === 'spot' ? -24 : -12], maxWidth: 300, className: 'tpop'});
+    pop._tkEntry = E;
+    E.marker.bindPopup(pop);
+    E.marker.on('popupopen', () => { pop.setContent(buildPopup(E)); });
+  } else {
+    if (E.key !== E.c.key) E.marker.setIcon(makeIcon(E));
+    const dist = map.distance(E.pos, to);
+    if (dist > 0.3) {
+      if (snap || dist > 3000 || document.hidden) {         // jump: no glide, trail restarts
+        if (dist > 3000) clearTrail(E);
+        E.anim = null; E.pos = to; E.marker.setLatLng(to); animating.delete(E);
+      } else {
+        addTrailPoint(E, E.pos);
+        E.anim = {from: E.pos, to, t0: t, dur: clamp((t - E.rx) * 1.08, 160, 1600)};
+        animating.add(E);
+        kick();
+      }
+    }
+  }
+  E.rx = t;
+  paintEntry(E);
+}
+function paintEntry(E) {
+  const d = E.d;
+  if (!E.el) return;
+  const name = displayName(d);
+  if (E.lbl.textContent !== name) E.lbl.textContent = name;
+  const course = typeof d.course === 'number' ? d.course : null;
+  const moving = course !== null && typeof d.speed === 'number' && d.speed > 0.5;
+  E.crs.style.display = moving ? '' : 'none';
+  if (course !== null) {
+    E.crs.setAttribute('transform', 'rotate(' + course.toFixed(1) + ')');
+    if (E.rot) E.rot.setAttribute('transform', 'rotate(' + course.toFixed(1) + ')');
+  }
+  E.el.classList.toggle('stale', isAging(d));
+  E.el.classList.toggle('sel', S.sel === E.uid);
+  if (E.popRefresh) E.popRefresh();
+}
+// "Aging": no update for half its lifetime (short-lived SA only). The server removes it at stale.
+function isAging(d) { const age = now() - d.updated; return d.ttl <= 300 ? age > Math.max(5, d.ttl * 0.5) : false; }
+
+function kick() { if (!rafOn) { rafOn = true; requestAnimationFrame(frame); } }
+function frame(ts) {
+  rafOn = false;
+  for (const E of animating) {
+    const a = E.anim;
+    if (!a || !E.marker) { animating.delete(E); continue; }
+    const k = (ts - a.t0) / a.dur;
+    if (k >= 1) { E.pos = a.to; E.anim = null; animating.delete(E); }
+    else if (k > 0) E.pos = [a.from[0] + (a.to[0] - a.from[0]) * k, a.from[1] + (a.to[1] - a.from[1]) * k];
+    E.marker.setLatLng(E.pos);
+  }
+  const fu = followUid();
+  if (fu && map && !map._animatingZoom) {
+    const E = S.items.get(fu);
+    if (E && E.pos) {
+      const c = map.getCenter();
+      if (Math.abs(c.lat - E.pos[0]) > 1e-7 || Math.abs(c.lng - E.pos[1]) > 1e-7) map.setView(E.pos, map.getZoom(), {animate: false});
+    }
+  }
+  if (animating.size) kick();
+}
+
+// ---- breadcrumb trails: last 120 points, drawn as four polylines of rising opacity
+const TRAIL_MAX = 120, TRAIL_OP = [0.14, 0.28, 0.48, 0.78];
+function addTrailPoint(E, p) {
+  if (E.c.kind !== 'unit' || E.hidden) return;
+  const tr = E.trail, last = tr[tr.length - 1];
+  if (last && map.distance(last, p) < 1.5) return;
+  tr.push(p);
+  if (tr.length > TRAIL_MAX) tr.shift();
+  if (!E.lines) E.lines = TRAIL_OP.map(o => L.polyline([], {color: E.c.color, weight: 2.4, opacity: o, interactive: false, renderer: trailRenderer}).addTo(trailLayer));
+  const n = tr.length;
+  E.lines.forEach((ln, i) => ln.setLatLngs(tr.slice(Math.floor(i * (n - 1) / 4), Math.floor((i + 1) * (n - 1) / 4) + 1)));
+}
+function clearTrail(E) {
+  E.trail = [];
+  if (E.lines) { for (const ln of E.lines) trailLayer.removeLayer(ln); E.lines = null; }
+}
+
+// ---- declutter, part 1: which echelons are on the map (the Detail control)
+// All / Plt+ / Co+ are fixed. Auto looks at the units that carry an echelon, projected at the current zoom
+// (the whole picture, not just the screen, so panning never changes it), and hides the lowest echelons
+// until at most 15% of the remaining symbols touch another one, and never past Co+. Auto never hides the
+// enemy: a hostile unit always shows, whatever its size. Units without an echelon, marks, alerts, air
+// tracks, the selected and the followed contact always show.
+const DETAIL_FIXED = {all: 0, plt: 4, co: 5};
+function isShown(E) {
+  if (S.detail === 'auto' && E.c.affil === 'h') return true;
+  return !(E.c.kind === 'unit' && E.c.rank && E.c.rank < S.minRank) || S.sel === E.uid || followUid() === E.uid;
+}
+function crowding(pts) {             // share of symbols with another symbol's centre inside its box
+  const DX = 30, DY = 32, g = new Map(), key = (x, y) => x + ',' + y;
+  for (const p of pts) { const k = key(Math.floor(p.x / DX), Math.floor(p.y / DY)); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+  let n = 0;
+  for (const p of pts) {
+    const cx = Math.floor(p.x / DX), cy = Math.floor(p.y / DY);
+    let hit = false;
+    for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++)
+      for (const q of g.get(key(cx + i, cy + j)) || []) if (q !== p && Math.abs(q.x - p.x) < DX && Math.abs(q.y - p.y) < DY) { hit = true; break; }
+    if (hit) n++;
+  }
+  return pts.length ? n / pts.length : 0;
+}
+function autoMinRank() {
+  if (!map) return 0;
+  const z = map.getZoom(), pts = [];
+  for (const E of S.items.values()) if (E.c.rank && E.c.affil !== 'h' && hasPos(E.d)) { const p = map.project([E.d.lat, E.d.lon], z); p.rank = E.c.rank; pts.push(p); }
+  const levels = [...new Set(pts.map(p => p.rank))].sort((a, b) => a - b);
+  for (const r of levels) {
+    const set = pts.filter(p => p.rank >= r);
+    if (set.length <= 1 || crowding(set) <= 0.15 || r >= DETAIL_FIXED.co) return r;
+  }
+  return levels.length ? Math.min(levels[levels.length - 1], DETAIL_FIXED.co) : 0;
+}
+let detailTimer = 0;
+function scheduleDetail() { if (!detailTimer) detailTimer = setTimeout(applyDetail, 80); }
+function applyDetail() {
+  detailTimer = 0;
+  S.minRank = S.detail in DETAIL_FIXED ? DETAIL_FIXED[S.detail] : autoMinRank();
+  S.rankHidden = 0;
+  for (const E of S.items.values()) {
+    const on = isShown(E);
+    if (!on) S.rankHidden++;
+    E.hidden = !on;
+    if (E.row) E.row.classList.toggle('off', !on);
+    if (!map || !E.marker) continue;
+    if (on && !map.hasLayer(E.marker)) E.marker.addTo(map);
+    else if (!on && map.hasLayer(E.marker)) map.removeLayer(E.marker);
+    if (E.lines) for (const ln of E.lines) { if (!on) trailLayer.removeLayer(ln); else if (!trailLayer.hasLayer(ln)) ln.addTo(trailLayer); }
+  }
+  paintDetail();
+  layoutLabels();
+}
+function paintDetail() {
+  for (const b of $('detailseg').querySelectorAll('button')) {
+    b.classList.toggle('on', b.dataset.detail === S.detail);
+    if (b.dataset.detail === 'auto') b.textContent = S.detail === 'auto' && S.rankHidden ? 'Auto · ' + ECH_SHORT[S.minRank] : 'Auto';
+  }
+  $('detailseg').title = 'Which echelons the map shows. Auto hides the smaller units as you zoom out; units without an echelon, ' +
+    'marks, alerts and air tracks always show.' + (S.rankHidden ? '\nNow ' + S.rankHidden + ' hidden (still listed in Contacts).' : '');
+}
+function setDetail(v) { S.detail = v; store('detail', v); applyDetail(); }
+
+// ---- declutter, part 2: labels never print on top of another label or symbol
+// Greedy, in priority order (selected, alerts, followed, air, then higher echelons first): each label tries
+// below, right, left and above its symbol; if all four collide it is left off (hover the symbol to see it).
+const LBL_H = 15;
+let measureCtx = null, lblFont = '';
+function textW(t) {
+  if (!measureCtx) { measureCtx = document.createElement('canvas').getContext('2d'); lblFont = '600 11px ' + getComputedStyle(document.body).fontFamily; }
+  measureCtx.font = lblFont;
+  return Math.min(190, Math.ceil(measureCtx.measureText(t).width + t.length * 0.33 + 11));
+}
+function symBox(E) {                  // the symbol's footprint around its point, px: [x0, y0, x1, y1]
+  const c = E.c;
+  if (c.kind === 'spot') return [-11, -29, 11, 1];
+  if (c.kind === 'alert') return [-12, -12, 12, 12];
+  if (c.kind !== 'unit') return [-8, -8, 8, 8];
+  if (c.uav || c.air) return [-16, -17, 16, 14];
+  return [-16, c.ech ? -26 : -17, 16, c.hq ? 24 : 16];
+}
+function lblPri(E) {
+  return S.sel === E.uid ? 1e3 : E.c.kind === 'alert' ? 900 : followUid() === E.uid ? 800 : E.c.air || E.c.uav ? 500
+    : E.c.kind === 'unit' ? 100 + 10 * E.c.rank + (E.c.hostile ? 5 : 0) : E.c.kind === 'spot' ? 60 : 50;
+}
+let layoutQueued = false;
+function layoutLabels() { if (!layoutQueued) { layoutQueued = true; requestAnimationFrame(doLayout); } }
+function doLayout() {
+  layoutQueued = false;
+  if (!map) return;
+  const size = map.getSize(), M = 80, vis = [], G = 64, grid = new Map();
+  for (const E of S.items.values()) {
+    if (!E.marker || E.hidden || !E.el || !map.hasLayer(E.marker)) continue;
+    const p = map.latLngToContainerPoint(E.marker.getLatLng());
+    if (p.x < -M || p.y < -M || p.x > size.x + M || p.y > size.y + M) continue;
+    vis.push({E, x: p.x, y: p.y});
+  }
+  const cells = (r, fn) => { for (let gx = Math.floor(r[0] / G); gx <= Math.floor(r[2] / G); gx++) for (let gy = Math.floor(r[1] / G); gy <= Math.floor(r[3] / G); gy++) if (fn(gx + ',' + gy)) return true; return false; };
+  const add = (r, own) => cells(r, k => { if (!grid.has(k)) grid.set(k, []); grid.get(k).push({r, own}); });
+  const hits = (r, own) => cells(r, k => (grid.get(k) || []).some(o => o.own !== own && o.r[0] < r[2] && o.r[2] > r[0] && o.r[1] < r[3] && o.r[3] > r[1]));
+  for (const v of vis) { const b = symBox(v.E); add([v.x + b[0], v.y + b[1], v.x + b[2], v.y + b[3]], v.E); }
+  vis.sort((a, b) => lblPri(b.E) - lblPri(a.E) || a.y - b.y || a.x - b.x);
+  for (const v of vis) {
+    const E = v.E, name = displayName(E.d);
+    if (E.lblFor !== name) { E.lblFor = name; E.lblW = textW(name); }
+    const w = E.lblW, b = symBox(E), k = E.c.kind;
+    const below = k === 'spot' ? 4 : k === 'alert' ? 17 : k === 'unit' ? 18 : 10, mid = (b[1] + b[3]) / 2 - LBL_H / 2;
+    const cands = [[-w / 2, below], [b[2] + 3, mid], [b[0] - 3 - w, mid], [-w / 2, b[1] - 2 - LBL_H]];
+    let at = null;
+    for (const [dx, dy] of cands) {
+      const r = [v.x + dx, v.y + dy, v.x + dx + w, v.y + dy + LBL_H];
+      if (!hits(r, E)) { at = [dx, dy, r]; break; }
+    }
+    if (!at && (S.sel === E.uid || k === 'alert')) { const [dx, dy] = cands[0]; at = [dx, dy, [v.x + dx, v.y + dy, v.x + dx + w, v.y + dy + LBL_H]]; }
+    E.el.classList.toggle('nolbl', !at);
+    if (at) {
+      add(at[2], E);
+      const st = E.lbl.style, l = at[0] + 'px', t = at[1] + 'px';
+      if (st.left !== l || st.top !== t) { st.left = l; st.top = t; st.transform = 'none'; }
+    }
+  }
+}
+
+// ---- popup
+function buildPopup(E) {
+  const cells = {};
+  const row = (k, label) => h('tr', null, h('td', {text: label}), cells[k] = h('td'));
+  const title = h('span');
+  const box = h('div', {class: 'pop'},
+    h('h3', null, miniSym(E.c, 22), title),
+    h('table', null, row('what', 'What'), row('type', 'Type'), row('pos', 'Position'), row('alt', 'Altitude'), row('trk', 'Track'), row('src', 'Source'),
+      row('age', 'Updated'), row('uid', 'UID'), row('rem', 'Remarks')),
+    h('div', {class: 'row'},
+      h('button', {class: 'btn', type: 'button', text: 'Follow', onclick: () => { setFollow(E.uid); E.marker.closePopup(); }}),
+      h('button', {class: 'btn danger', type: 'button', text: 'Delete', onclick: () => { deleteContact(E.uid); E.marker.closePopup(); }})));
+  E.popRefresh = () => {
+    const d = E.d;
+    title.textContent = displayName(d);
+    cells.what.textContent = describe(d, E.c);
+    cells.what.style.fontFamily = 'var(--sans)';
+    cells.type.textContent = d.type + (d.group ? '  (' + d.group + (d.role ? ', ' + d.role : '') + ')' : '');
+    cells.pos.textContent = hasPos(d) ? d.lat.toFixed(6) + ', ' + d.lon.toFixed(6) : 'none';
+    cells.alt.textContent = typeof d.hae === 'number' ? d.hae.toFixed(0) + ' m HAE' : 'unknown';
+    cells.trk.textContent = typeof d.course === 'number' ? d.course.toFixed(0) + '°  ' + (d.speed || 0).toFixed(1) + ' m/s' : 'none';
+    cells.src.textContent = d.source;
+    cells.age.textContent = fmtAge(now() - d.updated) + ' ago';
+    cells.uid.textContent = d.uid;
+    cells.rem.textContent = d.remarks || (d.emergency ? d.emergency.type : '') || '-';
+    cells.rem.parentNode.hidden = !(d.remarks || d.emergency);
+  };
+  E.popRefresh();
+  return box;
+}
+
+// ------------------------------------------------------------------ item bookkeeping
+function upsert(d, snap) {
+  let E = S.items.get(d.uid), fresh = false;
+  if (!E) {
+    E = {uid: d.uid, d, c: classify(d), marker: null, el: null, pos: null, rx: performance.now(), trail: [], lines: null, anim: null, row: null, popRefresh: null};
+    S.items.set(d.uid, E);
+    fresh = true;
+  }
+  const oldName = fresh ? null : displayName(E.d), oldKey = E.c.key;
+  E.d = d;
+  E.c = classify(d);
+  placeEntry(E, snap);
+  if (fresh || oldName !== displayName(d) || oldKey !== E.c.key) { contactsDirty = true; scheduleLists(); scheduleDetail(); }
+  else paintRow(E);
+  if (fresh || E.c.kind === 'alert') refreshAlerts();
+  if (fresh) { pickAutoFollow(); maybeFlyToReal(); }
+}
+function removeItem(uid) {
+  const E = S.items.get(uid);
+  if (!E) return;
+  S.items.delete(uid);
+  animating.delete(E);
+  if (E.marker && map) map.removeLayer(E.marker);
+  if (E.shape && map) { map.removeLayer(E.shape); map.removeLayer(E.shapeHalo); }
+  if (E.lines && trailLayer) clearTrail(E);
+  if (E.row) E.row.remove();
+  if (S.sel === uid) S.sel = null;
+  if (S.follow === uid) setFollow('none');
+  if (S.autoUid === uid) { S.autoUid = null; pickAutoFollow(); }
+  contactsDirty = true; scheduleLists(); scheduleDetail();
+  if (E.c.kind === 'alert') refreshAlerts();
+}
+function followUid() { return S.follow === 'auto' ? S.autoUid : S.follow === 'none' ? null : S.follow; }
+function setFollow(v) {
+  S.follow = v;
+  if (v !== 'auto') S.autoUid = null;
+  $('follow').value = v;
+  if ($('follow').value !== v) { S.follow = 'none'; $('follow').value = 'none'; }
+  const uid = followUid(), E = uid && S.items.get(uid);
+  if (v === 'auto') pickAutoFollow();
+  else if (E && E.pos && map) { map.setView(E.pos, Math.max(map.getZoom(), 16), {animate: false}); kick(); }
+  scheduleDetail();
+}
+function pickAutoFollow() {       // auto = the first UAV that shows up, until the user pans
+  if (S.follow !== 'auto' || S.autoUid || !map) return;
+  for (const E of S.items.values()) if (E.c.uav && E.pos) {
+    S.autoUid = E.uid;
+    scheduleDetail();
+    map.setView(E.pos, Math.max(map.getZoom(), 16), {animate: false});
+    kick();
+    return;
+  }
+}
+function maybeFlyToReal() {       // first real (non-simulated) contact: go and look at it once
+  if (S.flownReal || !map || followUid()) return;
+  for (const E of S.items.values()) if (E.pos && String(E.d.source).startsWith('client')) {
+    S.flownReal = true;
+    map.flyTo(E.pos, Math.max(map.getZoom(), 15), {duration: 1.2});
+    return;
+  }
+}
+function select(uid, fly) {
+  const prev = S.sel && S.items.get(S.sel);
+  S.sel = uid;
+  if (prev) { paintEntry(prev); paintRow(prev); }
+  const E = uid && S.items.get(uid);
+  applyDetail();                    // the selected contact is always on the map, whatever its echelon
+  if (!E) return;
+  paintEntry(E); paintRow(E);
+  if (fly && map && E.pos) {
+    if (followUid() && followUid() !== uid) setFollow('none');
+    map.flyTo(E.pos, Math.max(map.getZoom(), 16), {duration: 0.8});
+    if (E.marker) E.marker.openPopup();
+  }
+}
+function fitAll() {
+  if (!map) return;
+  const pts = [];
+  for (const E of S.items.values()) if (E.pos) pts.push(E.pos);
+  if (!pts.length) { if (S.center) map.setView(S.center, 15); return; }
+  if (followUid()) setFollow('none');
+  const top = $('alertbar').hidden ? 70 : 110;      // keep clear of the toolbar / alert banner
+  map.fitBounds(L.latLngBounds(pts), {maxZoom: 17, animate: true, paddingTopLeft: [50, top], paddingBottomRight: [50, 60]});
+}
+
+// ------------------------------------------------------------------ alerts
+function refreshAlerts() {
+  const bar = $('alertbar'), list = [];
+  for (const E of S.items.values()) if (E.c.kind === 'alert') list.push(E);
+  bar.replaceChildren(...list.map(E => {
+    const em = E.d.emergency || {};
+    return h('div', {class: 'al', title: 'Click to go to the alert', onclick: () => select(E.uid, true)},
+      h('b', {text: 'EMERGENCY'}), h('span', {text: (em.type || 'Alert') + '  -  ' + (em.callsign || E.d.callsign || E.uid)}));
+  }));
+  bar.hidden = !list.length;
+  $('mapwrap').classList.toggle('alerting', list.length > 0);
+  document.title = (list.length ? '(!) EMERGENCY - ' : '') + 'TAK Lens - live map';
+}
+
+// ------------------------------------------------------------------ side panel lists
+let contactsDirty = false, listTimer = 0;
+function scheduleLists() { if (!listTimer) listTimer = setTimeout(() => { listTimer = 0; if (contactsDirty) renderContacts(); }, 60); }
+// Groups: alerts, hostile (higher echelons first), friendly by echelon high to low (then air, then the
+// rest), others (neutral, unknown, marks, drawings). gi = group order, si = order inside it.
+function groupOf(E) {
+  const c = E.c;
+  if (c.kind === 'alert') return {g: 'alert', name: 'Alerts', gi: 0, si: 0};
+  if (c.hostile) return {g: 'hostile', name: 'Hostile', gi: 1, si: -c.rank};
+  if (c.kind === 'unit' && c.affil === 'f') {
+    const si = c.rank ? -c.rank : c.air || c.uav ? 1 : 2;
+    return {g: 'friendly', name: 'Friendly', gi: 2, si, sub: 'friendly:' + si, subName: c.rank ? ECH_HEAD[c.rank] : si === 1 ? 'Air' : 'No echelon'};
+  }
+  const si = c.kind === 'unit' ? (c.affil === 'n' ? 0 : 1) : c.kind === 'spot' ? 2 : 3;
+  return {g: 'other', name: 'Others', gi: 3, si};
+}
+function contactOrder(a, b) {
+  const ga = a.grp, gb = b.grp;
+  return ga.gi - gb.gi || ga.si - gb.si || displayName(a.d).localeCompare(displayName(b.d)) || a.uid.localeCompare(b.uid);
+}
+function matches(E, terms) {
+  const d = E.d, hay = [displayName(d), d.uid, d.type, describe(d, E.c), d.group || '', E.grp.name, E.grp.subName || ''].join(' ').toLowerCase();
+  return terms.every(t => hay.includes(t));
+}
+function toggleGroup(k) {
+  if (S.shut.has(k)) S.shut.delete(k); else S.shut.add(k);
+  store('cgroups', [...S.shut].join('|'));
+  renderContacts();
+}
+function buildRow(E) {
+  const x = h('button', {class: 'x', type: 'button', title: 'Delete this contact for everyone', text: '×'});
+  let armed = 0;
+  x.addEventListener('click', ev => {
+    ev.stopPropagation();
+    if (!armed) {                                   // first click arms, second confirms
+      x.classList.add('arm'); x.textContent = 'DEL?';
+      armed = setTimeout(() => { armed = 0; x.classList.remove('arm'); x.textContent = '×'; }, 2500);
+    } else { clearTimeout(armed); armed = 0; deleteContact(E.uid); }
+  });
+  E.rowIcon = h('span'); E.rowCs = h('div', {class: 'cs'}); E.rowTy = h('div', {class: 'ty'}); E.rowAge = h('div', {class: 'age'});
+  E.row = h('div', {class: 'ct', onclick: () => select(E.uid, true)}, E.rowIcon, h('div', {class: 'nm'}, E.rowCs, E.rowTy), E.rowAge, x);
+  E.rowKey = null;
+}
+function paintRow(E) {
+  if (!E.row) return;
+  const d = E.d;
+  if (E.rowKey !== E.c.key) { E.rowKey = E.c.key; E.rowIcon.replaceChildren(miniSym(E.c, 26)); }
+  const name = displayName(d);
+  if (E.rowCs.textContent !== name) { E.rowCs.textContent = name; E.row.title = d.uid + '\n' + d.type; }
+  const tk = E.c.key + hasPos(d) + (d.points ? d.points.length : 0);
+  if (E.rowTyKey !== tk) {          // what it is, in words (the group header already says the side)
+    E.rowTyKey = tk;
+    E.rowTy.textContent = describe(d, E.c, E.c.affil === 'f' || E.c.affil === 'h') + (hasPos(d) ? '' : '  (no position)');
+  }
+  E.row.classList.toggle('off', !!E.hidden);
+  E.rowAge.textContent = fmtAge(now() - d.updated);
+  E.row.classList.toggle('stale', isAging(d));
+  E.row.classList.toggle('alert', E.c.kind === 'alert');
+  E.row.classList.toggle('sel', S.sel === E.uid);
+}
+function renderContacts() {
+  contactsDirty = false;
+  const box = $('contacts'), all = [...S.items.values()];
+  for (const E of all) E.grp = groupOf(E);
+  all.sort(contactOrder);
+  const terms = S.filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = terms.length ? all.filter(E => matches(E, terms)) : all;
+  const count = new Map();
+  for (const E of list) for (const k of [E.grp.g, E.grp.sub]) if (k) count.set(k, (count.get(k) || 0) + 1);
+  const out = [];
+  let g = null, sub = null;
+  for (const E of list) {
+    const G = E.grp;
+    if (G.g !== g) {
+      g = G.g; sub = null;
+      out.push(h('div', {class: 'grp g-' + g + (S.shut.has(g) ? ' shut' : ''), onclick: () => toggleGroup(G.g)}, G.name, h('span', {class: 'n', text: count.get(g)})));
+    }
+    if (S.shut.has(g)) continue;
+    if (G.sub && G.sub !== sub) {
+      sub = G.sub;
+      out.push(h('div', {class: 'sub' + (S.shut.has(sub) ? ' shut' : ''), onclick: () => toggleGroup(G.sub)}, G.subName, h('span', {class: 'n', text: count.get(sub)})));
+    }
+    if (G.sub && S.shut.has(G.sub)) continue;
+    if (!E.row) buildRow(E);
+    paintRow(E);
+    out.push(E.row);
+  }
+  if (out.length) box.replaceChildren(...out);
+  else box.replaceChildren(h('div', {class: 'empty', text: all.length ? 'Nothing matches the filter.' : 'No contacts yet. Right-click the map to drop a marker, or press Sim.'}));
+  $('n-contacts').textContent = terms.length ? list.length + '/' + all.length : all.length;
+  // follow dropdown
+  const sel = $('follow'), keep = S.follow;
+  sel.replaceChildren(h('option', {value: 'auto', text: 'Auto (first UAV)'}), h('option', {value: 'none', text: 'None'}),
+    ...all.filter(E => hasPos(E.d)).map(E => h('option', {value: E.uid, text: displayName(E.d).slice(0, 40)})));
+  sel.value = keep;
+  if (sel.value !== keep) { S.follow = 'none'; sel.value = 'none'; }
+}
+function renderClients() {
+  const box = $('clients'), t = now();
+  $('n-clients').textContent = S.clients.length;
+  if (!S.clients.length) {
+    const port = S.server ? S.server.cot_port : '8088';
+    box.replaceChildren(h('div', {class: 'empty'}, 'No TAK clients connected. Point ATAK or the TAK Lens app at ',
+      h('code', {text: location.hostname + ':' + port}), ' (TCP).'));
+    return;
+  }
+  box.replaceChildren(...S.clients.map(c => h('div', {class: 'cl', title: c.uid || 'has not sent a position yet'},
+    h('div', {class: 'cs' + (c.callsign || c.uid ? '' : ' anon'), text: c.callsign || c.uid || 'unidentified'}),
+    h('div', {class: 'age', text: fmtAge(t - c.connected)}),
+    h('div', {class: 'addr', text: c.addr}),
+    h('div', {class: 'io', text: 'in ' + c.in + '  out ' + c.out + (c.dropped ? '  shed ' + c.dropped : '')}))));
+}
+function renderStats(st) {
+  if (!st) return;
+  const b = v => h('b', {text: String(v)});
+  const bad = st.malformed + st.rejected + st.oversize;
+  $('stats').replaceChildren('CoT tcp/', b(S.server ? S.server.cot_port : '?'), '  in ', b(st.events_in), '  out ', b(st.events_out),
+    ...(bad ? ['  bad ', b(bad)] : []), '  up ', b(fmtAge(st.uptime)));
+}
+function addChat(m, quiet) {
+  const box = $('chatlog'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (!S.chatCount) box.replaceChildren();
+  const cls = m.source === 'server' ? ' srv' : m.source === 'sim' ? ' sim' : '';
+  box.append(h('div', {class: 'msg' + cls}, h('span', {class: 't', text: hms(m.time - S.offset)}),
+    h('span', {class: 'who', text: m.sender}), h('span', {class: 'txt', text: m.text})));
+  while (box.childElementCount > 300) box.firstElementChild.remove();
+  S.chatCount++;
+  $('n-chat').textContent = S.chatCount;
+  if (atEnd || quiet) box.scrollTop = box.scrollHeight;
+}
+function resetChat(list) {
+  S.chatCount = 0;
+  $('chatlog').replaceChildren(h('div', {class: 'empty', text: 'No chat yet.'}));
+  $('n-chat').textContent = 0;
+  for (const m of list) addChat(m, true);
+}
+function addLog(rec, atEnd) {
+  const line = String(rec.line), box = $('log');
+  const cls = /^ALERT/.test(line) ? 'al' : /^(connect|disconn|ident)/.test(line) ? 'cn' : /^bad/.test(line) ? 'bad' : '';
+  const row = h('div', {class: cls, title: line}, h('span', {class: 't', text: hms(rec.t - S.offset)}), line);
+  if (atEnd) box.append(row); else box.prepend(row);           // newest first
+  while (box.childElementCount > 100) box.lastElementChild.remove();
+}
+
+// ------------------------------------------------------------------ API
+async function post(path, body) {
+  let r, j;
+  try {
+    r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    j = await r.json();
+  } catch (e) { throw new Error('server unreachable'); }
+  if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+function deleteContact(uid) { post('/api/delete', {uid}).catch(e => toast('Delete failed: ' + e.message)); }
+
+// ------------------------------------------------------------------ context menu
+const KINDS = [['hostile', 'Hostile here', 'a-h-G'], ['friendly', 'Friendly here', 'a-f-G'], ['neutral', 'Neutral here', 'a-n-G'],
+               ['unknown', 'Unknown here', 'a-u-G'], ['spot', 'Spot marker here', 'b-m-p-s-m']];
+function hideCtx() { $('ctx').hidden = true; }
+function placeCtx(pt) {
+  const box = $('ctx'), wrap = $('mapwrap');
+  box.style.left = clamp(pt.x, 6, wrap.clientWidth - box.offsetWidth - 6) + 'px';
+  box.style.top = clamp(pt.y, 6, wrap.clientHeight - box.offsetHeight - 6) + 'px';
+}
+function showCtx(pt, ll) {
+  const box = $('ctx');
+  box.replaceChildren(h('div', {class: 'hd', text: ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5)}),
+    ...KINDS.map(([kind, label, type]) => h('button', {class: 'it', type: 'button', onclick: ev => { ev.stopPropagation(); askName(pt, ll, kind, label, type); }},
+      miniSym(classify({type}), 22), label)));
+  box.hidden = false;
+  placeCtx(pt);
+}
+function askName(pt, ll, kind, label, type) {
+  const box = $('ctx');
+  const input = h('input', {type: 'text', maxlength: 64, placeholder: 'Name (optional)', spellcheck: 'false'});
+  const err = h('div', {class: 'err'});
+  const form = h('form', null,
+    h('div', {class: 'ttl'}, miniSym(classify({type}), 22), label.replace(' here', '') + ' at ' + ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5)),
+    input, err,
+    h('div', {class: 'row'}, h('button', {class: 'btn', type: 'button', text: 'Cancel', onclick: hideCtx}),
+      h('button', {class: 'btn pri', type: 'submit', text: 'Add marker'})));
+  form.addEventListener('submit', ev => {
+    ev.preventDefault();
+    post('/api/marker', {lat: ll.lat, lon: ll.lng, kind, name: input.value.trim()}).then(hideCtx, e => { err.textContent = e.message; });
+  });
+  box.replaceChildren(form);
+  placeCtx(pt);
+  input.focus();
+}
+
+// ------------------------------------------------------------------ server-sent events
+function setStatus(live) {
+  S.live = live;
+  $('status').classList.toggle('live', live);
+  $('statustext').textContent = live ? 'live' : (S.gotSnapshot ? 'reconnecting' : 'connecting');
+}
+function setSim(on) {
+  S.sim = !!on;
+  $('btn-sim').classList.toggle('on', S.sim);
+}
+function onMessage(m) {
+  switch (m.type) {
+    case 'snapshot': {
+      S.offset = m.now - Date.now() / 1000;
+      S.server = m.server;
+      const first = !S.gotSnapshot;
+      S.gotSnapshot = true;
+      S.center = m.center;
+      if (first && map) map.setView(m.center, 15, {animate: false});
+      setSim(m.sim);
+      const live = new Set(m.items.map(i => i.uid));
+      for (const uid of [...S.items.keys()]) if (!live.has(uid)) removeItem(uid);
+      for (const d of m.items) upsert(d, true);
+      S.clients = m.clients; renderClients();
+      resetChat(m.chat);
+      $('log').replaceChildren();
+      for (const rec of [...m.log].reverse()) addLog(rec, true);
+      renderStats(m.stats);
+      contactsDirty = true; scheduleLists();
+      refreshAlerts();
+      break;
+    }
+    case 'upsert': upsert(m.item, false); break;
+    case 'remove': removeItem(m.uid); break;
+    case 'chat': addChat(m.msg); break;
+    case 'clients': S.clients = m.clients; renderClients(); break;
+    case 'stats': renderStats(m.stats); break;
+    case 'log': addLog(m); break;
+    case 'sim': setSim(m.on); S.center = m.center; break;
+  }
+}
+function connect() {
+  if (typeof EventSource === 'undefined') { $('statustext').textContent = 'no EventSource'; return; }
+  const es = new EventSource('/events');
+  es.onopen = () => setStatus(true);
+  es.onerror = () => setStatus(false);            // EventSource retries by itself
+  es.onmessage = ev => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (e) { return; }
+    try { onMessage(m); } catch (e) { console.error('message failed', m && m.type, e); }
+  };
+}
+
+// ------------------------------------------------------------------ wiring
+$('layerseg').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setLayer(b.dataset.layer); });
+$('btn-sim').addEventListener('click', () => post('/api/sim', {on: !S.sim}).then(j => setSim(j.sim), e => toast('Sim: ' + e.message)));
+$('btn-simhere').addEventListener('click', () => {
+  if (!map) return;
+  const c = map.getCenter().wrap();
+  post('/api/sim', {on: true, lat: +c.lat.toFixed(6), lon: +c.lng.toFixed(6)}).then(j => { setSim(j.sim); S.center = j.center; }, e => toast('Sim: ' + e.message));
+});
+$('btn-fit').addEventListener('click', fitAll);
+$('detailseg').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setDetail(b.dataset.detail); });
+$('cfilter').addEventListener('input', ev => { S.filter = ev.target.value; contactsDirty = true; scheduleLists(); });
+$('cfilter').addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.target.value = S.filter = ''; contactsDirty = true; scheduleLists(); } });
+$('btn-trails').addEventListener('click', () => {
+  S.trails = !S.trails;
+  store('trails', S.trails ? '1' : '0');
+  $('btn-trails').classList.toggle('on', S.trails);
+  if (map) { if (S.trails) trailLayer.addTo(map); else map.removeLayer(trailLayer); }
+});
+$('btn-trails').classList.toggle('on', S.trails);
+$('follow').addEventListener('change', ev => setFollow(ev.target.value));
+$('chatcs').value = store('callsign') || 'TAK-SERVER';
+$('chatform').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const text = $('chattext').value.trim(), cs = $('chatcs').value.trim() || 'TAK-SERVER';
+  if (!text) return;
+  store('callsign', cs);
+  post('/api/chat', {text, callsign: cs}).then(() => { $('chattext').value = ''; }, e => toast('Chat: ' + e.message));
+});
+for (const h2 of document.querySelectorAll('#panel section > h2')) h2.addEventListener('click', () => h2.parentNode.classList.toggle('shut'));
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') hideCtx(); });
+document.addEventListener('pointerdown', ev => { if (!$('ctx').hidden && !ev.target.closest('#ctx')) hideCtx(); }, true);
+$('mapwrap').addEventListener('contextmenu', ev => ev.preventDefault());
+for (const id of ['btn-simhere', 'btn-fit']) $(id).disabled = true;
+setInterval(() => {                                 // once a second: ages and stale greying
+  for (const E of S.items.values()) { paintRow(E); if (E.el) E.el.classList.toggle('stale', isAging(E.d)); if (E.popRefresh) E.popRefresh(); }
+  if (S.clients.length) renderClients();
+  layoutLabels();                                   // contacts move: keep labels apart
+}, 1000);
+paintDetail();
+renderClients();
+resetChat([]);
+renderContacts();
+connect();
+loadLeaflet();
+})();
+</script>
+</body>
+</html>
