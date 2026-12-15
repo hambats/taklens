@@ -9,11 +9,7 @@ flies FPV: the drone pilot sees where the team is without looking away from the 
 
 The overlay alone, drawn on a plain background from a recorded flight with a made-up search scene: searchers,
 a K9 team, a helicopter, a command post and a last-seen point. It draws whatever your TAK server sends.
-
-There is also a [15-second clip](docs/flight.mp4) from the goggles' own screen recording of a real flight on
-13 December 2026. The units in it are a practice exercise played by `server/scenario_fob.py` (the author is a
-Marine, and that is the busy map he knows how to lay out); nobody was really there. Search and rescue footage
-will follow.
+Footage from real search and rescue flights will follow.
 
 TAK Lens has three parts:
 
